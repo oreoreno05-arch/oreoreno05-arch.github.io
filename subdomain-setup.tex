@@ -1,0 +1,200 @@
+\documentclass[a4j]{jarticle}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[utf8]{inputenc}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{gray!10},
+  frame=single,
+  breaklines=true,
+  keywordstyle=\color{blue},
+  commentstyle=\color{green!50!black},
+  stringstyle=\color{red},
+  showstringspaces=false
+}
+
+\title{サブドメイン追加用コードのコピペ用}
+\author{oreoreno05-arch}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{nginx バーチャルホスト設定}
+
+\subsection{HTTP用設定（リダイレクト付き）}
+
+\begin{lstlisting}[language=bash,title=/etc/nginx/sites-available/sub.example.com]
+server {
+    listen 80;
+    listen [::]:80;
+    server_name sub.example.com;
+
+    # HTTP -> HTTPS リダイレクト
+    return 301 https://$host$request_uri;
+}
+\end{lstlisting}
+
+\subsection{HTTPS用設定（SSL付き）}
+
+\begin{lstlisting}[language=bash,title=/etc/nginx/sites-available/sub.example.com]
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name sub.example.com;
+
+    # SSL証明書
+    ssl_certificate     /etc/letsencrypt/live/sub.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sub.example.com/privkey.pem;
+
+    # ドキュメントルート
+    root /var/www/sub.example.com/public;
+    index index.html index.htm;
+
+    # ログ
+    access_log /var/log/nginx/sub.example.com.access.log;
+    error_log  /var/log/nginx/sub.example.com.error.log;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+\end{lstlisting}
+
+\subsection{リバースプロキシ設定}
+
+\begin{lstlisting}[language=bash,title=/etc/nginx/sites-available/sub.example.com]
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name sub.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/sub.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sub.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+\end{lstlisting}
+
+\section{Apache バーチャルホスト設定}
+
+\subsection{HTTP用設定（リダイレクト付き）}
+
+\begin{lstlisting}[language=bash,title=/etc/apache2/sites-available/sub.example.com.conf]
+<VirtualHost *:80>
+    ServerName sub.example.com
+
+    # HTTP -> HTTPS リダイレクト
+    RewriteEngine On
+    RewriteRule ^(.*)$ https://%{HTTP_HOST}$1 [R=301,L]
+</VirtualHost>
+\end{lstlisting}
+
+\subsection{HTTPS用設定（SSL付き）}
+
+\begin{lstlisting}[language=bash,title=/etc/apache2/sites-available/sub.example.com.conf]
+<VirtualHost *:443>
+    ServerName sub.example.com
+    DocumentRoot /var/www/sub.example.com/public
+
+    # SSL設定
+    SSLEngine on
+    SSLCertificateFile      /etc/letsencrypt/live/sub.example.com/cert.pem
+    SSLCertificateKeyFile   /etc/letsencrypt/live/sub.example.com/privkey.pem
+    SSLCertificateChainFile /etc/letsencrypt/live/sub.example.com/fullchain.pem
+
+    # ログ
+    ErrorLog  ${APACHE_LOG_DIR}/sub.example.com.error.log
+    CustomLog ${APACHE_LOG_DIR}/sub.example.com.access.log combined
+
+    <Directory /var/www/sub.example.com/public>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+</VirtualHost>
+\end{lstlisting}
+
+\subsection{リバースプロキシ設定}
+
+\begin{lstlisting}[language=bash,title=/etc/apache2/sites-available/sub.example.com.conf]
+<VirtualHost *:443>
+    ServerName sub.example.com
+
+    SSLEngine on
+    SSLCertificateFile      /etc/letsencrypt/live/sub.example.com/cert.pem
+    SSLCertificateKeyFile   /etc/letsencrypt/live/sub.example.com/privkey.pem
+    SSLCertificateChainFile /etc/letsencrypt/live/sub.example.com/fullchain.pem
+
+    ProxyPreserveHost On
+    ProxyPass / http://127.0.0.1:8080/
+    ProxyPassReverse / http://127.0.0.1:8080/
+</VirtualHost>
+\end{lstlisting}
+
+\section{有効化コマンド}
+
+\subsection{nginx}
+
+\begin{lstlisting}[language=bash]
+# シンボリックリンク作成
+sudo ln -s /etc/nginx/sites-available/sub.example.com /etc/nginx/sites-enabled/
+
+# 設定テスト
+sudo nginx -t
+
+# 設定再読み込み
+sudo systemctl reload nginx
+\end{lstlisting}
+
+\subsection{Apache}
+
+\begin{lstlisting}[language=bash]
+# サイト有効化
+sudo a2ensite sub.example.com
+
+# プロキシモジュール有効化（リバースプロキシ使用時）
+sudo a2enmod proxy proxy_http
+
+# 設定テスト
+sudo apachectl configtest
+
+# 設定再読み込み
+sudo systemctl reload apache2
+\end{lstlisting}
+
+\section{Let's Encrypt 証明書取得}
+
+\begin{lstlisting}[language=bash]
+# 証明書取得（nginx用）
+sudo certbot certonly --nginx -d sub.example.com
+
+# 証明書取得（Apache用）
+sudo certbot certonly --apache -d sub.example.com
+
+# 証明書取得（スタンドアロン）
+sudo certbot certonly --standalone -d sub.example.com
+
+# 自動更新の確認
+sudo certbot renew --dry-run
+\end{lstlisting}
+
+\section{DNSレコード設定}
+
+\begin{lstlisting}[language=bash,title=DNS CNAMEレコード例]
+# サブドメインをGitHub Pagesに向ける場合
+sub.example.com.  CNAME  oreoreno05-arch.github.io.
+
+# サブドメインを独自サーバーに向ける場合
+sub.example.com.  A      192.0.2.1
+\end{lstlisting}
+
+\end{document}
